@@ -1,7 +1,9 @@
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const SYSTEM_PROMPT = '너는 한국어 시험 문제를 만드는 학생 학습 보조야. 공부 내용에서만 문항을 만들고, 반드시 JSON만 출력해.';
 const MIN_COUNT = 3;
-const MAX_COUNT = 5;
+const MAX_COUNT = 10;
+const MAX_AVOID = 30;
+const MAX_AVOID_LENGTH = 300;
 const MAX_NOTE_LENGTH = 1000;
 const CHOICE_COUNT = 4;
 const MAX_ATTEMPTS = 2;
@@ -87,10 +89,18 @@ function validateInput(body) {
   if (!Number.isInteger(count) || count < MIN_COUNT || count > MAX_COUNT) {
     return { error: `입력을 확인해 주세요: 문항 수는 ${MIN_COUNT}~${MAX_COUNT}개여야 합니다.` };
   }
-  return { input: { subject, note, count } };
+  const avoid = body.avoid === undefined ? [] : body.avoid;
+  if (!Array.isArray(avoid) || avoid.length > MAX_AVOID ||
+      !avoid.every((q) => typeof q === 'string' && q.trim() && q.length <= MAX_AVOID_LENGTH)) {
+    return { error: '입력을 확인해 주세요: 이전 문항 목록 형식이 올바르지 않습니다.' };
+  }
+  return { input: { subject, note, count, avoid: avoid.map((q) => q.trim()) } };
 }
 
-function buildUserPrompt({ subject, note, count }) {
+function buildUserPrompt({ subject, note, count, avoid = [] }) {
+  const avoidLines = avoid.length
+    ? ['', '이미 만든 문제입니다. 아래 문제와 같거나 비슷한 문제는 만들지 마세요:', ...avoid.map((q) => `- ${q}`)]
+    : [];
   return [
     `과목: ${subject}`,
     `문항 수: ${count}`,
@@ -106,7 +116,19 @@ function buildUserPrompt({ subject, note, count }) {
     `- wrongExplanations는 정답을 뺀 나머지 보기 ${CHOICE_COUNT - 1}개 각각에 대해 {"choice": 보기 문자열 그대로, "reason": 오답인 구체적인 이유}를 넣습니다.`,
     '- 오답의 이유는 공부 내용을 근거로 설명하고, 근거가 부족하면 그 사실을 명시하세요.',
     '- 공부 내용에 없는 내용으로 문항을 만들지 마세요.',
+    ...avoidLines,
   ].join('\n');
+}
+
+// Groq reports waits like "697ms", "7.66s" or "1m2.5s".
+function parseWaitSeconds(response) {
+  const retryAfter = Number(response.headers.get('retry-after'));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.ceil(retryAfter);
+  const reset = response.headers.get('x-ratelimit-reset-tokens') || '';
+  const m = reset.match(/^(?:(\d+)m)?(?:([\d.]+)s)?(?:([\d.]+)ms)?$/);
+  if (!m || !reset) return 10;
+  const seconds = Number(m[1] || 0) * 60 + Number(m[2] || 0) + Number(m[3] || 0) / 1000;
+  return Math.max(1, Math.ceil(seconds));
 }
 
 async function callGroq({ apiKey, model, messages }) {
@@ -130,7 +152,10 @@ async function callGroq({ apiKey, model, messages }) {
     try {
       code = (await response.json())?.error?.code || '';
     } catch {}
-    throw new Error(`Groq 요청 실패: ${response.status}${code ? ` (${code})` : ''}`);
+    const error = new Error(`Groq 요청 실패: ${response.status}${code ? ` (${code})` : ''}`);
+    error.status = response.status;
+    if (response.status === 429) error.retryAfter = parseWaitSeconds(response);
+    throw error;
   }
   const data = await response.json();
   const choice = data.choices?.[0];
@@ -217,6 +242,9 @@ async function generateQuiz(config, input) {
       console.error(`quiz generation attempt ${attempt} failed: ${error}`);
     } catch (error) {
       console.error(`quiz generation attempt ${attempt} failed:`, error.message);
+      if (error.status === 429) {
+        return { retryAfter: error.retryAfter };
+      }
     }
   }
   return null;
@@ -247,9 +275,13 @@ module.exports = async function handler(req, res) {
     return sendJson(res, 400, { error });
   }
 
-  const questions = await generateQuiz({ apiKey, model }, input);
-  if (!questions) {
+  const result = await generateQuiz({ apiKey, model }, input);
+  if (result?.retryAfter) {
+    res.setHeader('Retry-After', String(result.retryAfter));
+    return sendJson(res, 429, { error: '요청이 많아 잠시 기다려야 합니다.', retryAfter: result.retryAfter });
+  }
+  if (!result) {
     return sendJson(res, 502, { error: FAILURE_MESSAGE });
   }
-  return sendJson(res, 200, { questions });
+  return sendJson(res, 200, { questions: result });
 };

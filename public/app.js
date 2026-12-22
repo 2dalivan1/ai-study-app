@@ -1,19 +1,36 @@
 const MAX_NOTE_LENGTH = 1000;
+const MIN_COUNT = 3;
+const MAX_COUNT = 30;
+const BATCH_MAX = 10;
+const MAX_RATE_LIMIT_WAITS = 4;
+const MAX_WAIT_SECONDS = 60;
+const GENERATE_FAILURE = '퀴즈를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.';
 
 const subjectEl = document.getElementById('subject');
 const noteEl = document.getElementById('note');
 const countEl = document.getElementById('count');
+const modeEl = document.getElementById('mode');
+const timerGoalEl = document.getElementById('timer-goal');
 const makeBtn = document.getElementById('make-btn');
 const subjectError = document.getElementById('subject-error');
 const noteError = document.getElementById('note-error');
+const countError = document.getElementById('count-error');
 const noteCounter = document.getElementById('note-counter');
 const statusEl = document.getElementById('status');
 const resultEl = document.getElementById('result');
+const quizBar = document.getElementById('quiz-bar');
+const timerDisplay = document.getElementById('timer-display');
+const timerStopBtn = document.getElementById('timer-stop-btn');
+const scoreEl = document.getElementById('score');
+const submitBtn = document.getElementById('submit-btn');
 const saveBtn = document.getElementById('save-btn');
 const saveStatus = document.getElementById('save-status');
-let currentQuiz = null;
 
 const CIRCLED_NUMBERS = ['①', '②', '③', '④'];
+
+let currentQuiz = null;
+let quizSerial = 0;
+const timer = { start: 0, goalSeconds: 0, intervalId: null, running: false };
 
 function updateCounter() {
   noteCounter.textContent = `${noteEl.value.length.toLocaleString()} / ${MAX_NOTE_LENGTH.toLocaleString()}자`;
@@ -22,28 +39,143 @@ function updateCounter() {
 function validate() {
   const subject = subjectEl.value;
   const note = noteEl.value.trim();
+  const count = Number(countEl.value);
+  const countValid = Number.isInteger(count) && count >= MIN_COUNT && count <= MAX_COUNT;
 
   subjectError.textContent = subject ? '' : '과목을 선택해 주세요.';
   noteError.textContent = note ? '' : '공부한 내용을 입력해 주세요.';
+  countError.textContent = countValid ? '' : `문항 수는 ${MIN_COUNT}~${MAX_COUNT} 사이의 정수로 입력해 주세요.`;
 
-  if (!subject || !note) {
+  if (!subject || !note || !countValid) {
     return null;
   }
-  return { subject, note, count: Number(countEl.value) };
+  return {
+    subject,
+    note,
+    count,
+    mode: modeEl.value === 'exam' ? 'exam' : 'study',
+    timerGoal: Number(timerGoalEl.value) || 0,
+  };
 }
 
-function getWarnings(question) {
-  const warnings = [];
-  if (question.options.length !== 4) {
-    warnings.push(`보기가 4개가 아닙니다 (현재 ${question.options.length}개).`);
-  }
-  if (!question.options.includes(question.answer)) {
-    warnings.push('정답이 보기에 없습니다.');
-  }
-  return warnings;
+// Splits a total into near-equal batches of at most BATCH_MAX (e.g. 11 -> [6, 5]).
+function splitBatches(total) {
+  const batches = Math.ceil(total / BATCH_MAX);
+  const base = Math.floor(total / batches);
+  return Array.from({ length: batches }, (_, i) => base + (i < total % batches ? 1 : 0));
 }
 
-function createCard(question, index) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isValidQuestion(question) {
+  return typeof question?.question === 'string' && question.question.trim() &&
+    typeof question.explanation === 'string' && question.explanation.trim() &&
+    typeof question.answer === 'string' &&
+    Array.isArray(question.choices) && question.choices.length === 4 &&
+    question.choices.every((choice) => typeof choice === 'string' && choice.trim()) &&
+    hasWrongExplanations(question.choices, question.answer, question.wrongExplanations);
+}
+
+async function requestBatch({ subject, note }, size, avoid, onWait) {
+  for (let waits = 0; ; waits += 1) {
+    const response = await fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject, note, count: size, avoid }),
+    });
+    const data = await response.json();
+    if (response.status === 429 && waits < MAX_RATE_LIMIT_WAITS) {
+      const seconds = Math.min(Math.max(Number(data?.retryAfter) || 10, 1), MAX_WAIT_SECONDS);
+      onWait(seconds);
+      await sleep(seconds * 1000);
+      continue;
+    }
+    if (!response.ok) {
+      throw new Error(typeof data?.error === 'string' && data.error.trim() ? data.error : GENERATE_FAILURE);
+    }
+    if (!Array.isArray(data?.questions) || data.questions.length !== size || !data.questions.every(isValidQuestion)) {
+      throw new Error('서버에서 올바르지 않은 문항을 받았습니다. 다시 시도해 주세요.');
+    }
+    return data.questions.map(({ question, choices, answer, explanation, wrongExplanations }) => ({
+      question, options: choices, answer, explanation, wrongExplanations,
+    }));
+  }
+}
+
+function formatSeconds(total) {
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function elapsedSeconds() {
+  return Math.max(0, Math.floor((Date.now() - timer.start) / 1000));
+}
+
+function renderTimer() {
+  const elapsed = elapsedSeconds();
+  const over = elapsed > timer.goalSeconds;
+  const parts = [`⏱ ${formatSeconds(elapsed)} / 목표 ${formatSeconds(timer.goalSeconds)}`];
+  if (over) parts.push('목표 시간 초과');
+  if (!timer.running) parts.push('정지됨');
+  timerDisplay.textContent = parts.join(' · ');
+  timerDisplay.classList.toggle('over', over);
+}
+
+function stopTimer() {
+  if (!timer.running) return;
+  clearInterval(timer.intervalId);
+  timer.running = false;
+  timerStopBtn.hidden = true;
+  renderTimer();
+}
+
+function startTimer(goalMinutes, mode) {
+  if (timer.running) {
+    clearInterval(timer.intervalId);
+    timer.running = false;
+  }
+  quizBar.hidden = !goalMinutes;
+  if (!goalMinutes) return;
+  timer.start = Date.now();
+  timer.goalSeconds = goalMinutes * 60;
+  timer.running = true;
+  timer.intervalId = setInterval(renderTimer, 1000);
+  timerStopBtn.hidden = mode === 'exam';
+  renderTimer();
+}
+
+function createOptionList(question, index, mode) {
+  const optionList = document.createElement('ul');
+  optionList.className = 'options';
+  const items = [];
+  const inputs = [];
+  question.options.forEach((option, i) => {
+    const item = document.createElement('li');
+    const label = `${CIRCLED_NUMBERS[i] || i + 1} ${option}`;
+    if (mode === 'exam') {
+      const choiceLabel = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = `quiz-${quizSerial}-q${index}`;
+      input.value = String(i);
+      const text = document.createElement('span');
+      text.textContent = label;
+      choiceLabel.append(input, text);
+      item.appendChild(choiceLabel);
+      inputs.push(input);
+    } else {
+      item.textContent = label;
+    }
+    items.push(item);
+    optionList.appendChild(item);
+  });
+  return { optionList, items, inputs };
+}
+
+function createCard(question, index, mode) {
   const card = document.createElement('article');
   card.className = 'card';
 
@@ -54,29 +186,7 @@ function createCard(question, index) {
   questionText.className = 'question';
   questionText.textContent = question.question;
 
-  const optionList = document.createElement('ul');
-  optionList.className = 'options';
-  question.options.forEach((option, i) => {
-    const item = document.createElement('li');
-    const label = CIRCLED_NUMBERS[i] || `${i + 1}`;
-    item.textContent = `${label} ${option}`;
-    optionList.appendChild(item);
-  });
-
-  card.append(title, questionText, optionList);
-
-  const warnings = getWarnings(question);
-  if (warnings.length > 0) {
-    const warning = document.createElement('p');
-    warning.className = 'warning';
-    warning.textContent = `⚠ ${warnings.join(' ')}`;
-    card.appendChild(warning);
-  }
-
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'toggle';
-  toggle.textContent = '정답·해설 보기';
+  const { optionList, items, inputs } = createOptionList(question, index, mode);
 
   const answerBox = document.createElement('div');
   answerBox.className = 'answer';
@@ -86,26 +196,75 @@ function createCard(question, index) {
     createWrongExplanations(question.options, question.answer, question.wrongExplanations),
   );
 
-  toggle.addEventListener('click', () => {
-    answerBox.hidden = !answerBox.hidden;
-    toggle.textContent = answerBox.hidden ? '정답·해설 보기' : '정답·해설 숨기기';
-  });
+  card.append(title, questionText, optionList);
 
-  card.append(toggle, answerBox);
-  return card;
+  if (mode === 'study') {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'toggle';
+    toggle.textContent = '정답·해설 보기';
+    toggle.addEventListener('click', () => {
+      answerBox.hidden = !answerBox.hidden;
+      toggle.textContent = answerBox.hidden ? '정답·해설 보기' : '정답·해설 숨기기';
+    });
+    card.appendChild(toggle);
+  }
+
+  card.appendChild(answerBox);
+  return { card, title, items, inputs, answerBox, question };
 }
 
-function renderQuiz(questions) {
+function renderQuiz(questions, mode) {
+  quizSerial += 1;
   resultEl.textContent = '';
   resultEl.classList.remove('empty');
-  questions.forEach((question, index) => {
-    resultEl.appendChild(createCard(question, index));
+  const cards = questions.map((question, index) => {
+    const view = createCard(question, index, mode);
+    resultEl.appendChild(view.card);
+    return view;
   });
+  scoreEl.hidden = true;
+  scoreEl.textContent = '';
+  submitBtn.hidden = mode !== 'exam';
+  submitBtn.disabled = false;
+  return cards;
 }
 
-function showLoading() {
-  makeBtn.disabled = true;
-  statusEl.textContent = '문항 생성 중...';
+function gradeQuiz() {
+  if (!currentQuiz || currentQuiz.mode !== 'exam' || currentQuiz.submitted) return;
+  const unanswered = currentQuiz.cards.filter((view) => !view.inputs.some((input) => input.checked)).length;
+  if (unanswered > 0 && !currentQuiz.confirmUnanswered) {
+    currentQuiz.confirmUnanswered = true;
+    statusEl.textContent = `${unanswered}문항을 풀지 않았어요. 그대로 제출하려면 한 번 더 눌러 주세요.`;
+    return;
+  }
+
+  let correct = 0;
+  for (const view of currentQuiz.cards) {
+    const answerIndex = view.question.options.indexOf(view.question.answer);
+    const selected = view.inputs.findIndex((input) => input.checked);
+    view.items[answerIndex].classList.add('correct');
+    if (selected >= 0 && selected !== answerIndex) view.items[selected].classList.add('incorrect');
+    view.inputs.forEach((input) => { input.disabled = true; });
+    view.answerBox.hidden = false;
+
+    const badge = document.createElement('span');
+    const result = selected < 0 ? 'unanswered' : selected === answerIndex ? 'right' : 'wrong';
+    badge.className = `result-badge ${result}`;
+    badge.textContent = { right: '정답', wrong: '오답', unanswered: '미응답' }[result];
+    view.title.appendChild(badge);
+    if (result === 'right') correct += 1;
+  }
+
+  currentQuiz.submitted = true;
+  submitBtn.hidden = true;
+  const wasTiming = timer.running;
+  stopTimer();
+  const total = currentQuiz.cards.length;
+  const timeText = wasTiming ? ` · 걸린 시간 ${formatSeconds(elapsedSeconds())}` : '';
+  scoreEl.textContent = `점수 ${correct} / ${total} (${Math.round((correct / total) * 100)}점)${timeText}`;
+  scoreEl.hidden = false;
+  statusEl.textContent = '채점했습니다. 정답과 해설을 확인해 보세요.';
 }
 
 makeBtn.addEventListener('click', async () => {
@@ -118,51 +277,50 @@ makeBtn.addEventListener('click', async () => {
     return;
   }
   const wasSaveDisabled = saveBtn.disabled;
+  const wasSubmitDisabled = submitBtn.disabled;
   let generated = false;
   saveBtn.disabled = true;
-  showLoading();
+  submitBtn.disabled = true;
+  makeBtn.disabled = true;
+  const batches = splitBatches(input.count);
+  const questions = [];
+  const progress = () => (batches.length > 1 ? ` (${questions.length}/${input.count})` : '');
+  statusEl.textContent = `문항 생성 중...${progress()}`;
   try {
-    const response = await fetch('/api/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(typeof data?.error === 'string' && data.error.trim()
-        ? data.error
-        : '퀴즈를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    for (const size of batches) {
+      const avoid = questions.map((q) => q.question.slice(0, 300)).slice(-30);
+      const batch = await requestBatch(input, size, avoid, (seconds) => {
+        statusEl.textContent = `요청이 많아 ${seconds}초 기다린 뒤 이어서 만들어요...${progress()}`;
+      });
+      questions.push(...batch);
+      statusEl.textContent = `문항 생성 중...${progress()}`;
     }
-    if (!Array.isArray(data?.questions) || data.questions.length !== input.count ||
-        !data.questions.every((question) =>
-          typeof question?.question === 'string' && question.question.trim() &&
-          typeof question.explanation === 'string' && question.explanation.trim() &&
-          typeof question.answer === 'string' &&
-          Array.isArray(question.choices) && question.choices.length === 4 &&
-          question.choices.every((choice) => typeof choice === 'string' && choice.trim()) &&
-          hasWrongExplanations(question.choices, question.answer, question.wrongExplanations))) {
-      throw new Error('서버에서 올바르지 않은 문항을 받았습니다. 다시 시도해 주세요.');
-    }
-    const questions = data.questions.map(({ question, choices, answer, explanation, wrongExplanations }) => ({
-      question, options: choices, answer, explanation, wrongExplanations,
-    }));
-    renderQuiz(questions);
-    currentQuiz = { subject: input.subject, questions };
+    const cards = renderQuiz(questions, input.mode);
+    currentQuiz = { subject: input.subject, questions, mode: input.mode, cards, submitted: false, confirmUnanswered: false };
     generated = true;
+    startTimer(input.timerGoal, input.mode);
     saveBtn.hidden = false;
     saveBtn.disabled = false;
     saveStatus.textContent = '';
-    statusEl.textContent = '문항을 만들었습니다.';
+    statusEl.textContent = input.mode === 'exam'
+      ? `${questions.length}문항을 만들었습니다. 다 풀면 [제출하고 채점하기]를 눌러 주세요.`
+      : `${questions.length}문항을 만들었습니다.`;
   } catch (error) {
     console.error('퀴즈 생성 실패:', error);
     statusEl.textContent = error instanceof TypeError || error instanceof SyntaxError
-      ? '퀴즈를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.'
+      ? GENERATE_FAILURE
       : error.message;
   } finally {
     makeBtn.disabled = false;
-    if (!generated) saveBtn.disabled = wasSaveDisabled;
+    if (!generated) {
+      saveBtn.disabled = wasSaveDisabled;
+      submitBtn.disabled = wasSubmitDisabled;
+    }
   }
 });
+
+submitBtn.addEventListener('click', gradeQuiz);
+timerStopBtn.addEventListener('click', stopTimer);
 
 saveBtn.addEventListener('click', async () => {
   if (!currentQuiz || saveBtn.disabled) return;
@@ -190,10 +348,14 @@ subjectEl.addEventListener('change', () => {
 noteEl.addEventListener('input', () => {
   noteError.textContent = '';
   updateCounter();
-  migrateLegacyRecords().catch((error) => {
-    console.error('기존 기록 이관 실패:', error);
-    saveStatus.textContent = '기존 기록을 옮기지 못했습니다. 저장을 다시 시도해 주세요.';
-  });
+});
+
+countEl.addEventListener('input', () => {
+  countError.textContent = '';
 });
 
 updateCounter();
+migrateLegacyRecords().catch((error) => {
+  console.error('기존 기록 이관 실패:', error);
+  saveStatus.textContent = '기존 기록을 옮기지 못했습니다. 저장을 다시 시도해 주세요.';
+});

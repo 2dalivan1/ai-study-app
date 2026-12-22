@@ -53,12 +53,32 @@
           <p class="hint" id="note-counter">0 / 1,000자</p>
         </div>
 
-        <label for="count">문항 수</label>
-        <select id="count">
-          <option value="3">3문항</option>
-          <option value="4">4문항</option>
-          <option value="5">5문항</option>
-        </select>
+        <label for="count">문항 수 (3~30)</label>
+        <input id="count" type="number" min="3" max="30" step="1" value="5" inputmode="numeric" aria-describedby="count-error count-hint">
+        <div class="note-meta">
+          <p class="error" id="count-error"></p>
+          <p class="hint" id="count-hint">10문항이 넘으면 나눠서 만들어 1~3분 걸릴 수 있어요.</p>
+        </div>
+
+        <div class="settings-row">
+          <div>
+            <label for="mode">풀이 방식</label>
+            <select id="mode">
+              <option value="study">학습 모드 (정답·해설 바로 보기)</option>
+              <option value="exam">모의고사 모드 (풀고 제출하면 채점)</option>
+            </select>
+          </div>
+          <div>
+            <label for="timer-goal">타이머 (스톱워치)</label>
+            <select id="timer-goal">
+              <option value="0">사용 안 함</option>
+              <option value="5">목표 5분</option>
+              <option value="10">목표 10분</option>
+              <option value="15">목표 15분</option>
+              <option value="20">목표 20분</option>
+            </select>
+          </div>
+        </div>
 
         <button type="button" id="make-btn">문항 만들기 <span aria-hidden="true">→</span></button>
         <div id="status" role="status"></div>
@@ -72,7 +92,13 @@
             <p>정답과 해설을 보며 한 번 더 복습해요.</p>
           </div>
         </div>
+        <div id="quiz-bar" class="quiz-bar" hidden>
+          <span id="timer-display" class="timer" role="timer" aria-live="off"></span>
+          <button type="button" id="timer-stop-btn" class="secondary" hidden>타이머 정지</button>
+        </div>
+        <p id="score" class="score" role="status" hidden></p>
         <div id="result" class="empty">아직 만든 퀴즈가 없습니다.</div>
+        <button type="button" id="submit-btn" hidden>제출하고 채점하기</button>
         <button type="button" id="save-btn" hidden>기록에 저장</button>
         <div id="save-status" role="status"></div>
       </section>
