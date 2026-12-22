@@ -3,7 +3,7 @@ const MIN_COUNT = 3;
 const MAX_COUNT = 30;
 const BATCH_MAX = 10;
 const EXTRA_ROUNDS_FOR_DUPLICATES = 3;
-const MAX_RATE_LIMIT_WAITS = 4;
+const MAX_RATE_LIMIT_WAITS = 12;
 const MAX_WAIT_SECONDS = 60;
 const GENERATE_FAILURE = '퀴즈를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.';
 
