@@ -81,15 +81,10 @@ function createCard(question, index) {
   const answerBox = document.createElement('div');
   answerBox.className = 'answer';
   answerBox.hidden = true;
-
-  const answerIndex = question.options.indexOf(question.answer);
-  const answerLabel = answerIndex >= 0 ? `${CIRCLED_NUMBERS[answerIndex] || answerIndex + 1} ` : '';
-  const answerText = document.createElement('p');
-  answerText.textContent = `정답: ${answerLabel}${question.answer}`;
-  const explanationText = document.createElement('p');
-  explanationText.textContent = `해설: ${question.explanation}`;
-  answerBox.append(answerText, explanationText);
-  answerBox.appendChild(createWrongExplanations(question.options, question.answer, question.wrongExplanations));
+  answerBox.append(
+    createAnswerExplanation(question.options, question.answer, question.explanation),
+    createWrongExplanations(question.options, question.answer, question.wrongExplanations),
+  );
 
   toggle.addEventListener('click', () => {
     answerBox.hidden = !answerBox.hidden;

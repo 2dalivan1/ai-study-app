@@ -73,7 +73,12 @@ function serveStatic(pathname, req, res) {
 loadEnvFile(ENV_FILE);
 
 const server = http.createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, `http://localhost:${PORT}`);
+  let pathname;
+  try {
+    ({ pathname } = new URL(req.url, `http://localhost:${PORT}`));
+  } catch {
+    return sendNotFound(res);
+  }
 
   if (pathname === '/api/generate' || pathname === '/api/records') {
     try {

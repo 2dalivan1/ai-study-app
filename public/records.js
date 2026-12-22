@@ -34,11 +34,7 @@ function createCard(record) {
     optionList.appendChild(item);
   });
 
-  const answerText = document.createElement('p');
-  answerText.textContent = `정답: ${record.answer}`;
-
-  const explanationText = document.createElement('p');
-  explanationText.textContent = `해설: ${record.explanation}`;
+  const answerExplanation = createAnswerExplanation(record.options, record.answer, record.explanation);
 
   const deleteBtn = document.createElement('button');
   deleteBtn.type = 'button';
@@ -60,7 +56,7 @@ function createCard(record) {
 
   const wrongExplanations = createWrongExplanations(record.options, record.answer, record.wrongExplanations);
 
-  card.append(meta, questionText, optionList, answerText, explanationText, wrongExplanations, deleteBtn);
+  card.append(meta, questionText, optionList, answerExplanation, wrongExplanations, deleteBtn);
   return card;
 }
 

@@ -55,6 +55,35 @@ test('API returns explanations aligned with each wrong choice', async () => {
   assert.match(prompts[0].messages[1].content, /wrongExplanations/);
 });
 
+test('API maps per-choice wrong explanations from the model onto choice positions', async () => {
+  const items = Array.from({ length: 3 }, () => ({
+    ...question(),
+    wrongExplanations: [
+      { choice: 'D', reason: 'Reason D' },
+      { choice: 'A', reason: 'Reason A' },
+      { choice: 'C', reason: 'Reason C' },
+    ],
+  }));
+  const { res, prompts } = await callHandler([items]);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.questions[0].wrongExplanations, ['Reason A', null, 'Reason C', 'Reason D']);
+  assert.equal(prompts[0].max_completion_tokens, 8192);
+  assert.equal(prompts[0].response_format.type, 'json_object');
+});
+
+test('API rejects per-choice explanations that name the answer or repeat a choice', async () => {
+  const namesAnswer = Array.from({ length: 3 }, () => ({
+    ...question(),
+    wrongExplanations: [{ choice: 'A', reason: 'x' }, { choice: 'B', reason: 'y' }, { choice: 'C', reason: 'z' }],
+  }));
+  const repeats = Array.from({ length: 3 }, () => ({
+    ...question(),
+    wrongExplanations: [{ choice: 'A', reason: 'x' }, { choice: 'A', reason: 'y' }, { choice: 'C', reason: 'z' }],
+  }));
+  const { res } = await callHandler([namesAnswer, repeats]);
+  assert.equal(res.statusCode, 502);
+});
+
 test('API retries invalid explanations and rejects invalid second response', async () => {
   const invalid = Array.from({ length: 3 }, question);
   invalid[0].wrongExplanations = ['Reason A', null, '', 'Reason D'];
@@ -114,7 +143,9 @@ test('new quiz displays and stores explanations for all three wrong choices', as
   assert.equal(answerBox.hidden, true);
   elements.result.children[0].children[3].events.click();
   assert.equal(answerBox.hidden, false);
-  const wrongList = answerBox.children[2].children[1].children;
+  assert.equal(answerBox.children[0].children[1].textContent, '2. B');
+  assert.equal(answerBox.children[0].children[2].textContent, 'Correct explanation');
+  const wrongList = answerBox.children[1].children[1].children;
   assert.deepEqual(wrongList.map((item) => item.children[1].textContent), ['Reason A', 'Reason C', 'Reason D']);
   await elements['save-btn'].events.click();
   assert.deepEqual(Array.from(saved[0].wrongExplanations), ['Reason A', null, 'Reason C', 'Reason D']);
@@ -131,7 +162,8 @@ test('records show stored explanations and an explicit message for old records',
   elements['subject-select'].value = 'Science';
   return elements['subject-select'].events.change().then(() => {
   const [newCard, oldCard] = elements.records.children;
-  assert.equal(newCard.children[5].children[1].children.length, 3);
-  assert.match(oldCard.children[5].children[1].textContent, /오답 해설이 없습니다/);
+  assert.equal(newCard.children[3].className, 'answer-explanation');
+  assert.equal(newCard.children[4].children[1].children.length, 3);
+  assert.match(oldCard.children[4].children[1].textContent, /오답 해설이 없습니다/);
   });
 });

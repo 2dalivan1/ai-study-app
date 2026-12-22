@@ -67,13 +67,15 @@
 ## AI 처리
 
 1. 과목, 공부 내용, 문항 수를 넣어 프롬프트를 만듭니다. 응답은 JSON 객체 하나로 요청합니다.
+   - AI에게는 오답 해설을 `[{"choice": "보기", "reason": "이유"}]` 형태(정답 제외 3개)로 요청하고, 서버가 위의 `choices` 순서 배열로 변환합니다.
+   - 출력이 잘리지 않도록 `max_completion_tokens`를 8192로 지정하고, GPT-OSS 모델은 `reasoning_effort: "low"`로 토큰 사용을 줄입니다.
 2. 응답을 JSON으로 파싱하고 아래 검사를 합니다.
    - JSON 파싱이 가능하고 `questions` 배열이 있는가
    - 문항 수가 `count`와 같은가
    - 각 문항의 `choices`가 중복 없이 정확히 4개인가
    - 각 문항의 `answer`가 `choices` 안에 있는가
    - `question`, `explanation`이 비어 있지 않은 문자열인가
-   - `wrongExplanations`에 정답 위치의 `null`과 오답 3개의 이유가 있는가
+   - `wrongExplanations`가 정답이 아닌 보기 3개를 중복 없이 하나씩 설명하는가
 3. 검사에 실패하면 같은 입력으로 **한 번만** 다시 요청합니다.
 4. 두 번째도 실패하면 502와 안내 문구를 돌려줍니다. 실패한 결과는 저장하지 않습니다.
 

@@ -74,6 +74,53 @@ test('records API filters and orders queries and preserves stored explanations',
   }
 });
 
+test('records API rejects malformed JSON with 400 instead of crashing', async () => {
+  const previous = [process.env.SUPABASE_URL, process.env.SUPABASE_KEY];
+  process.env.SUPABASE_URL = 'https://example.test';
+  process.env.SUPABASE_KEY = 'sb_secret_test';
+  try {
+    const req = Readable.from([Buffer.from('{not json')]);
+    req.method = 'POST';
+    req.url = '/api/records';
+    req.headers = { host: '127.0.0.1:3001', 'content-type': 'application/json' };
+    const res = { setHeader() {}, end(data) { this.body = JSON.parse(data); } };
+    await handler(req, res);
+    assert.equal(res.statusCode, 400);
+  } finally {
+    [process.env.SUPABASE_URL, process.env.SUPABASE_KEY] = previous;
+    if (previous[0] === undefined) delete process.env.SUPABASE_URL;
+    if (previous[1] === undefined) delete process.env.SUPABASE_KEY;
+  }
+});
+
+test('records API on Vercel accepts pre-parsed bodies from its own https origin only', async () => {
+  const previous = { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_KEY, vercel: process.env.VERCEL, fetch: global.fetch };
+  process.env.SUPABASE_URL = 'https://example.test';
+  process.env.SUPABASE_KEY = 'sb_secret_test';
+  process.env.VERCEL = '1';
+  global.fetch = async (url, options) => ({ ok: true, json: async () => JSON.parse(options.body) });
+  const send = async (origin) => {
+    const req = Readable.from([]);
+    Object.assign(req, {
+      method: 'POST', url: '/api/records', body: { records: [record] },
+      headers: { host: 'app.vercel.app', origin, 'content-type': 'application/json' },
+    });
+    const res = { setHeader() {}, end(data) { this.body = JSON.parse(data); } };
+    await handler(req, res);
+    return res.statusCode;
+  };
+  try {
+    assert.equal(await send('https://app.vercel.app'), 200);
+    assert.equal(await send('https://evil.example'), 403);
+  } finally {
+    global.fetch = previous.fetch;
+    for (const [name, value] of [['SUPABASE_URL', previous.url], ['SUPABASE_KEY', previous.key], ['VERCEL', previous.vercel]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test('legacy migration preserves data and retries after a failed request', async () => {
   const values = { studyRecords: JSON.stringify([record]) };
   let attempts = 0;

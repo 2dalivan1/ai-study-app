@@ -8,6 +8,12 @@ function sendJson(res, status, data) {
 }
 
 function readBody(req) {
+  // Vercel pre-parses JSON bodies onto req.body; the local server provides a raw stream.
+  if (req.body !== undefined) {
+    const body = req.body;
+    if (Buffer.isBuffer(body)) return Promise.resolve(JSON.parse(body.toString('utf8')));
+    return Promise.resolve(typeof body === 'string' ? JSON.parse(body) : body);
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -20,9 +26,6 @@ function readBody(req) {
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch (error) {
-        if (error instanceof SyntaxError || error.message === 'Body too large') {
-          return sendJson(res, 400, { error: '요청 형식이 올바르지 않습니다.' });
-        }
         reject(error);
       }
     });
@@ -65,8 +68,10 @@ module.exports = async function recordsHandler(req, res) {
     return sendJson(res, 405, { error: '허용되지 않는 요청입니다.' });
   }
   const host = req.headers.host;
-  if (!['localhost:3001', '127.0.0.1:3001'].includes(host) ||
-      req.headers.origin && req.headers.origin !== `http://${host}`) {
+  const local = ['localhost:3001', '127.0.0.1:3001'].includes(host);
+  const allowedOrigins = local ? [`http://${host}`] : [`https://${host}`];
+  if (!host || (!local && !process.env.VERCEL) ||
+      req.headers.origin && !allowedOrigins.includes(req.headers.origin)) {
     return sendJson(res, 403, { error: '허용되지 않는 요청입니다.' });
   }
   if (req.method !== 'GET' && !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
@@ -133,6 +138,9 @@ module.exports = async function recordsHandler(req, res) {
     if (!legacy && saved.length !== rows.length) throw new Error('Unexpected inserted row count');
     return sendJson(res, 200, { saved: body.records.length });
   } catch (error) {
+    if (error instanceof SyntaxError || error.statusCode === 400 || error.message === 'Body too large') {
+      return sendJson(res, 400, { error: '요청 형식이 올바르지 않습니다.' });
+    }
     console.error('/api/records failed:', error.message);
     return sendJson(res, 500, { error: FAILURE_MESSAGE });
   }

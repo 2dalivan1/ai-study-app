@@ -1,3 +1,21 @@
+function createAnswerExplanation(options, answer, explanation) {
+  const box = document.createElement('div');
+  box.className = 'answer-explanation';
+
+  const title = document.createElement('h4');
+  title.textContent = '정답 해설';
+
+  const index = Array.isArray(options) ? options.indexOf(answer) : -1;
+  const answerText = document.createElement('strong');
+  answerText.textContent = index >= 0 ? `${index + 1}. ${answer}` : answer;
+
+  const detail = document.createElement('p');
+  detail.textContent = explanation;
+
+  box.append(title, answerText, detail);
+  return box;
+}
+
 function hasWrongExplanations(options, answer, reasons) {
   return Array.isArray(options) &&
     options.length === 4 &&

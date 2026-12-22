@@ -336,15 +336,26 @@ button:disabled {
 
 .answer {
   margin-top: 14px;
-  padding: 13px 15px;
-  border-radius: 12px;
-  background: #e8f4f1;
-  color: #31574e;
-  font-size: 0.9rem;
 }
 
-.answer p {
-  margin: 4px 0;
+.answer-explanation {
+  margin: 14px 0;
+  padding: 14px 15px;
+  border: 1px solid #bfe3d6;
+  border-radius: 12px;
+  color: #24544a;
+  background: #eaf7f2;
+  font-size: 0.88rem;
+}
+
+.answer-explanation h4 {
+  margin: 0 0 8px;
+  color: #00836d;
+  font-size: 0.88rem;
+}
+
+.answer-explanation p {
+  margin: 3px 0 0;
 }
 
 .wrong-explanations {

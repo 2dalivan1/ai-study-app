@@ -5,6 +5,45 @@ const MAX_COUNT = 5;
 const MAX_NOTE_LENGTH = 1000;
 const CHOICE_COUNT = 4;
 const MAX_ATTEMPTS = 2;
+const MAX_COMPLETION_TOKENS = 8192;
+const LOW_REASONING_MODELS = new Set(['openai/gpt-oss-20b', 'openai/gpt-oss-120b']);
+const STRICT_SCHEMA_MODELS = new Set(['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'meta-models/muse-spark-open']);
+const QUIZ_SCHEMA = {
+  type: 'object',
+  properties: {
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          question: { type: 'string' },
+          choices: { type: 'array', items: { type: 'string' } },
+          answer: { type: 'string' },
+          explanation: { type: 'string' },
+          wrongExplanations: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { choice: { type: 'string' }, reason: { type: 'string' } },
+              required: ['choice', 'reason'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['question', 'choices', 'answer', 'explanation', 'wrongExplanations'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['questions'],
+  additionalProperties: false,
+};
+
+function responseFormat(model) {
+  return STRICT_SCHEMA_MODELS.has(model)
+    ? { type: 'json_schema', json_schema: { name: 'quiz', strict: true, schema: QUIZ_SCHEMA } }
+    : { type: 'json_object' };
+}
 const FAILURE_MESSAGE = '퀴즈를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.';
 
 function sendJson(res, status, payload) {
@@ -60,11 +99,11 @@ function buildUserPrompt({ subject, note, count }) {
     note,
     '',
     '아래 형식의 JSON 객체 하나만 출력하세요.',
-    '{"questions":[{"question":"문제","choices":["보기1","보기2","보기3","보기4"],"answer":"보기2","explanation":"정답 해설","wrongExplanations":["보기1이 오답인 이유",null,"보기3이 오답인 이유","보기4가 오답인 이유"]}]}',
+    '{"questions":[{"question":"문제","choices":["보기1","보기2","보기3","보기4"],"answer":"보기2","explanation":"정답 해설","wrongExplanations":[{"choice":"보기1","reason":"보기1이 오답인 이유"},{"choice":"보기3","reason":"보기3이 오답인 이유"},{"choice":"보기4","reason":"보기4가 오답인 이유"}]}]}',
     `- questions는 정확히 ${count}개입니다.`,
     `- 각 choices는 중복 없이 정확히 ${CHOICE_COUNT}개입니다.`,
     '- answer는 choices 중 하나와 똑같은 문자열입니다.',
-    '- wrongExplanations는 choices와 같은 순서의 배열입니다. 정답 위치에는 null을 넣고 나머지 위치에는 각 보기가 오답인 구체적인 이유를 적으세요.',
+    `- wrongExplanations는 정답을 뺀 나머지 보기 ${CHOICE_COUNT - 1}개 각각에 대해 {"choice": 보기 문자열 그대로, "reason": 오답인 구체적인 이유}를 넣습니다.`,
     '- 오답의 이유는 공부 내용을 근거로 설명하고, 근거가 부족하면 그 사실을 명시하세요.',
     '- 공부 내용에 없는 내용으로 문항을 만들지 마세요.',
   ].join('\n');
@@ -81,57 +120,85 @@ async function callGroq({ apiKey, model, messages }) {
       model,
       messages,
       temperature: 0.4,
-      response_format: { type: 'json_object' },
+      max_completion_tokens: MAX_COMPLETION_TOKENS,
+      response_format: responseFormat(model),
+      ...(LOW_REASONING_MODELS.has(model) ? { reasoning_effort: 'low' } : {}),
     }),
   });
   if (!response.ok) {
-    throw new Error(`Groq 요청 실패: ${response.status}`);
+    let code = '';
+    try {
+      code = (await response.json())?.error?.code || '';
+    } catch {}
+    throw new Error(`Groq 요청 실패: ${response.status}${code ? ` (${code})` : ''}`);
   }
   const data = await response.json();
-  return data.choices?.[0]?.message?.content ?? '';
+  const choice = data.choices?.[0];
+  if (choice?.finish_reason && choice.finish_reason !== 'stop') {
+    console.error(`Groq finish_reason: ${choice.finish_reason}`);
+  }
+  return choice?.message?.content ?? '';
 }
 
-function parseQuestions(content, count) {
+// Returns reasons aligned with choices (null at the answer index), or null if invalid.
+function alignWrongExplanations(item) {
+  const raw = item.wrongExplanations;
+  if (!Array.isArray(raw)) return null;
+  const aligned = item.choices.map((choice) => (choice === item.answer ? null : undefined));
+
+  if (raw.length === CHOICE_COUNT && raw.every((r) => r === null || typeof r === 'string')) {
+    const ok = raw.every((reason, index) => item.choices[index] === item.answer
+      ? reason === null
+      : typeof reason === 'string' && reason.trim());
+    return ok ? raw : null;
+  }
+
+  if (raw.length !== CHOICE_COUNT - 1) return null;
+  for (const entry of raw) {
+    const choice = typeof entry?.choice === 'string' ? entry.choice.trim() : '';
+    const reason = typeof entry?.reason === 'string' ? entry.reason.trim() : '';
+    const index = item.choices.findIndex((c) => c.trim() === choice);
+    if (!reason || index < 0 || aligned[index] !== undefined) return null;
+    aligned[index] = reason;
+  }
+  return aligned.every((r) => r !== undefined) ? aligned : null;
+}
+
+function validateItem(item) {
+  if (typeof item?.question !== 'string' || !item.question.trim()) return 'question text';
+  if (typeof item.explanation !== 'string' || !item.explanation.trim()) return 'explanation';
+  if (!Array.isArray(item.choices) || item.choices.length !== CHOICE_COUNT ||
+      !item.choices.every((c) => typeof c === 'string' && c.trim())) return 'choices count';
+  if (new Set(item.choices.map((c) => c.trim())).size !== CHOICE_COUNT) return 'duplicate choices';
+  if (typeof item.answer !== 'string' || !item.choices.includes(item.answer)) return 'answer not in choices';
+  if (!alignWrongExplanations(item)) return 'wrongExplanations';
+  return '';
+}
+
+function readQuestions(content, count) {
   let parsed;
   try {
     parsed = JSON.parse(content);
   } catch {
-    return null;
+    return { error: 'invalid JSON' };
   }
-
-  if (!Array.isArray(parsed?.questions) || parsed.questions.length !== count) {
-    return null;
+  if (!Array.isArray(parsed?.questions)) return { error: 'missing questions array' };
+  if (parsed.questions.length !== count) {
+    return { error: `expected ${count} questions, got ${parsed.questions.length}` };
   }
-
   const questions = [];
-  for (const item of parsed.questions) {
-    const valid =
-      typeof item?.question === 'string' && item.question.trim() &&
-      typeof item?.explanation === 'string' && item.explanation.trim() &&
-      typeof item?.answer === 'string' &&
-      Array.isArray(item?.choices) &&
-      item.choices.length === CHOICE_COUNT &&
-      item.choices.every((choice) => typeof choice === 'string' && choice.trim()) &&
-      new Set(item.choices.map((choice) => choice.trim())).size === CHOICE_COUNT &&
-      item.choices.includes(item.answer) &&
-      Array.isArray(item.wrongExplanations) &&
-      item.wrongExplanations.length === CHOICE_COUNT &&
-      item.wrongExplanations.every((reason, index) =>
-        item.choices[index] === item.answer
-          ? reason === null
-          : typeof reason === 'string' && reason.trim());
-    if (!valid) {
-      return null;
-    }
+  for (const [i, item] of parsed.questions.entries()) {
+    const problem = validateItem(item);
+    if (problem) return { error: `question ${i + 1}: ${problem}` };
     questions.push({
       question: item.question,
       choices: item.choices,
       answer: item.answer,
       explanation: item.explanation,
-      wrongExplanations: item.wrongExplanations,
+      wrongExplanations: alignWrongExplanations(item),
     });
   }
-  return questions;
+  return { questions };
 }
 
 async function generateQuiz(config, input) {
@@ -143,10 +210,11 @@ async function generateQuiz(config, input) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
       const content = await callGroq({ ...config, messages });
-      const questions = parseQuestions(content, input.count);
+      const { questions, error } = readQuestions(content, input.count);
       if (questions) {
         return questions;
       }
+      console.error(`quiz generation attempt ${attempt} failed: ${error}`);
     } catch (error) {
       console.error(`quiz generation attempt ${attempt} failed:`, error.message);
     }
