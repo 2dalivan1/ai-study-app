@@ -192,7 +192,51 @@ function createApp(fetchImpl, extras = {}) {
   return app;
 }
 
-const okBatch = (count) => ({ ok: true, status: 200, json: async () => ({ questions: Array.from({ length: count }, question) }) });
+let questionSerial = 0;
+const okBatch = (count) => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ questions: Array.from({ length: count }, () => ({ ...question(), question: `Question ${++questionSerial}` })) }),
+});
+
+test('duplicate questions across batches are dropped and refilled with extra requests', async () => {
+  const requests = [];
+  let call = 0;
+  const { elements } = createApp(async (url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body.count);
+    call += 1;
+    // Second batch repeats three questions from the first batch (case/space differences included).
+    if (call === 2) {
+      const res = okBatch(body.count);
+      const data = await res.json();
+      data.questions[0].question = 'Question 1';
+      data.questions[1].question = ' question  2 ';
+      data.questions[2].question = 'Question 3?';
+      return { ok: true, status: 200, json: async () => data };
+    }
+    return okBatch(body.count);
+  });
+  questionSerial = 0;
+  elements.count.value = '20';
+  await elements['make-btn'].events.click();
+  const texts = elements.result.children.map((card) => card.children[1].textContent);
+  assert.equal(texts.length, 20);
+  assert.equal(new Set(texts).size, 20);
+  assert.deepEqual(requests, [10, 10, 3]);
+});
+
+test('when the model keeps repeating, the quiz shows the unique questions and explains the shortfall', async () => {
+  const { elements } = createApp(async (url, options) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ questions: Array.from({ length: JSON.parse(options.body).count }, (_, i) => ({ ...question(), question: `Same ${i % 4}` })) }),
+  }));
+  elements.count.value = '12';
+  await elements['make-btn'].events.click();
+  assert.equal(elements.result.children.length, 4);
+  assert.match(elements.status.textContent, /4개만 만들었어요/);
+});
 
 test('new quiz displays and stores explanations for all three wrong choices', async () => {
   let saved;

@@ -2,6 +2,7 @@ const MAX_NOTE_LENGTH = 1000;
 const MIN_COUNT = 3;
 const MAX_COUNT = 30;
 const BATCH_MAX = 10;
+const EXTRA_ROUNDS_FOR_DUPLICATES = 3;
 const MAX_RATE_LIMIT_WAITS = 4;
 const MAX_WAIT_SECONDS = 60;
 const GENERATE_FAILURE = '퀴즈를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.';
@@ -58,11 +59,14 @@ function validate() {
   };
 }
 
-// Splits a total into near-equal batches of at most BATCH_MAX (e.g. 11 -> [6, 5]).
-function splitBatches(total) {
-  const batches = Math.ceil(total / BATCH_MAX);
-  const base = Math.floor(total / batches);
-  return Array.from({ length: batches }, (_, i) => base + (i < total % batches ? 1 : 0));
+// Size of the next request: spread what is left evenly over batches of at most BATCH_MAX (e.g. 11 -> 6, then 5).
+function nextBatchSize(remaining) {
+  const batches = Math.ceil(remaining / BATCH_MAX);
+  return Math.max(MIN_COUNT, Math.ceil(remaining / batches));
+}
+
+function normalizeQuestion(text) {
+  return text.replace(/[\s.,!?·~"'“”‘’()[\]{}:;-]/g, '').toLowerCase();
 }
 
 function sleep(ms) {
@@ -282,17 +286,24 @@ makeBtn.addEventListener('click', async () => {
   saveBtn.disabled = true;
   submitBtn.disabled = true;
   makeBtn.disabled = true;
-  const batches = splitBatches(input.count);
   const questions = [];
-  const progress = () => (batches.length > 1 ? ` (${questions.length}/${input.count})` : '');
+  const seen = new Set();
+  const progress = () => (input.count > BATCH_MAX ? ` (${questions.length}/${input.count})` : '');
+  const maxRounds = Math.ceil(input.count / BATCH_MAX) + EXTRA_ROUNDS_FOR_DUPLICATES;
   statusEl.textContent = `문항 생성 중...${progress()}`;
   try {
-    for (const size of batches) {
+    for (let round = 0; round < maxRounds && questions.length < input.count; round += 1) {
+      const remaining = input.count - questions.length;
       const avoid = questions.map((q) => q.question.slice(0, 300)).slice(-30);
-      const batch = await requestBatch(input, size, avoid, (seconds) => {
+      const batch = await requestBatch(input, nextBatchSize(remaining), avoid, (seconds) => {
         statusEl.textContent = `요청이 많아 ${seconds}초 기다린 뒤 이어서 만들어요...${progress()}`;
       });
-      questions.push(...batch);
+      for (const item of batch) {
+        const key = normalizeQuestion(item.question);
+        if (seen.has(key) || questions.length >= input.count) continue;
+        seen.add(key);
+        questions.push(item);
+      }
       statusEl.textContent = `문항 생성 중...${progress()}`;
     }
     const cards = renderQuiz(questions, input.mode);
@@ -302,9 +313,12 @@ makeBtn.addEventListener('click', async () => {
     saveBtn.hidden = false;
     saveBtn.disabled = false;
     saveStatus.textContent = '';
-    statusEl.textContent = input.mode === 'exam'
+    const shortfall = questions.length < input.count
+      ? ` 공부 내용이 짧아 겹치지 않는 문항을 ${questions.length}개만 만들었어요.`
+      : '';
+    statusEl.textContent = (input.mode === 'exam'
       ? `${questions.length}문항을 만들었습니다. 다 풀면 [제출하고 채점하기]를 눌러 주세요.`
-      : `${questions.length}문항을 만들었습니다.`;
+      : `${questions.length}문항을 만들었습니다.`) + shortfall;
   } catch (error) {
     console.error('퀴즈 생성 실패:', error);
     statusEl.textContent = error instanceof TypeError || error instanceof SyntaxError
