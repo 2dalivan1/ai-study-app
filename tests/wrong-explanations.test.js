@@ -71,6 +71,15 @@ test('API maps per-choice wrong explanations from the model onto choice position
   assert.equal(prompts[0].response_format.type, 'json_object');
 });
 
+test('API keeps the requested number of valid questions when the model returns extras', async () => {
+  const items = Array.from({ length: 4 }, (_, i) => ({ ...question(), question: `Q${i + 1}` }));
+  items[0].choices = ['A', 'A', 'C', 'D'];
+  const { res, prompts } = await callHandler([items]);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.questions.map((q) => q.question), ['Q2', 'Q3', 'Q4']);
+  assert.equal(prompts.length, 1);
+});
+
 test('API rejects per-choice explanations that name the answer or repeat a choice', async () => {
   const namesAnswer = Array.from({ length: 3 }, () => ({
     ...question(),

@@ -208,13 +208,19 @@ function readQuestions(content, count) {
     return { error: 'invalid JSON' };
   }
   if (!Array.isArray(parsed?.questions)) return { error: 'missing questions array' };
-  if (parsed.questions.length !== count) {
+  if (parsed.questions.length < count) {
     return { error: `expected ${count} questions, got ${parsed.questions.length}` };
   }
+  // The model sometimes returns extra questions; keep the first `count` valid ones.
   const questions = [];
+  const problems = [];
   for (const [i, item] of parsed.questions.entries()) {
+    if (questions.length === count) break;
     const problem = validateItem(item);
-    if (problem) return { error: `question ${i + 1}: ${problem}` };
+    if (problem) {
+      problems.push(`question ${i + 1}: ${problem}`);
+      continue;
+    }
     questions.push({
       question: item.question,
       choices: item.choices,
@@ -223,6 +229,7 @@ function readQuestions(content, count) {
       wrongExplanations: alignWrongExplanations(item),
     });
   }
+  if (questions.length < count) return { error: problems.join('; ') };
   return { questions };
 }
 
