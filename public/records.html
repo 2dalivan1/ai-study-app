@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>나의 학습 기록</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <span>공부 노트</span>
+    </a>
+    <nav aria-label="주 메뉴">
+      <a href="index.html">퀴즈 만들기</a>
+      <a href="records.html" aria-current="page">학습 기록</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="page-intro">
+      <span class="eyebrow">차곡차곡 쌓이는 배움</span>
+      <h1>나의 <span>학습 기록</span></h1>
+      <p>만들어 둔 퀴즈를 다시 보며 기억을 채워 보세요.</p>
+    </div>
+
+    <div class="workspace">
+      <section class="panel">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">01 &nbsp; SUBJECT</span>
+            <h2>과목 선택</h2>
+            <p>복습하고 싶은 과목을 선택해 주세요.</p>
+          </div>
+        </div>
+        <label for="subject-select">과목</label>
+        <select id="subject-select">
+          <option value="">과목을 선택하세요</option>
+          <option value="국어">국어</option>
+          <option value="영어">영어</option>
+          <option value="수학">수학</option>
+          <option value="과학">과학</option>
+          <option value="사회">사회</option>
+        </select>
+      </section>
+
+      <section class="panel result-panel">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">02 &nbsp; MY RECORDS</span>
+            <h2>저장된 퀴즈</h2>
+            <p>내가 만든 문항을 다시 만나 보세요.</p>
+          </div>
+        </div>
+        <div id="records" class="empty">기록이 없습니다.</div>
+        <div id="records-status" role="status"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="storage.js"></script>
+  <script src="question-view.js"></script>
+  <script src="records.js"></script>
+</body>
+</html>

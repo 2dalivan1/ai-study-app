@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>공부 노트 → AI 퀴즈</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <span>공부 노트</span>
+    </a>
+    <nav aria-label="주 메뉴">
+      <a href="index.html" aria-current="page">퀴즈 만들기</a>
+      <a href="records.html">학습 기록</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="page-intro">
+      <span class="eyebrow">나만의 공부 시간</span>
+      <h1>공부한 내용을<br><span>퀴즈로 외워요.</span></h1>
+      <p>오늘 공부한 내용을 문제로 만들고, 내 것으로 기억해 보세요.</p>
+    </div>
+
+    <div class="workspace">
+      <section class="panel">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">01 &nbsp; QUIZ MAKER</span>
+            <h2>퀴즈 만들기</h2>
+            <p>공부한 내용을 입력하면 퀴즈로 만들어 드려요.</p>
+          </div>
+        </div>
+
+        <label for="subject">과목</label>
+        <select id="subject" aria-describedby="subject-error">
+          <option value="">과목을 선택하세요</option>
+          <option value="국어">국어</option>
+          <option value="영어">영어</option>
+          <option value="수학">수학</option>
+          <option value="과학">과학</option>
+          <option value="사회">사회</option>
+        </select>
+        <p class="error" id="subject-error"></p>
+
+        <label for="note">공부한 내용</label>
+        <textarea id="note" maxlength="1000" aria-describedby="note-error note-counter" placeholder="공부한 내용을 입력해 주세요.&#10;중요한 개념이나 기억하고 싶은 내용을 적어 보세요."></textarea>
+        <div class="note-meta">
+          <p class="error" id="note-error"></p>
+          <p class="hint" id="note-counter">0 / 1,000자</p>
+        </div>
+
+        <label for="count">문항 수</label>
+        <select id="count">
+          <option value="3">3문항</option>
+          <option value="4">4문항</option>
+          <option value="5">5문항</option>
+        </select>
+
+        <button type="button" id="make-btn">문항 만들기 <span aria-hidden="true">→</span></button>
+        <div id="status" role="status"></div>
+      </section>
+
+      <section class="panel result-panel">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">02 &nbsp; MY QUIZ</span>
+            <h2>만들어진 퀴즈</h2>
+            <p>정답과 해설을 보며 한 번 더 복습해요.</p>
+          </div>
+        </div>
+        <div id="result" class="empty">아직 만든 퀴즈가 없습니다.</div>
+        <button type="button" id="save-btn" hidden>기록에 저장</button>
+        <div id="save-status" role="status"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="storage.js"></script>
+  <script src="question-view.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
